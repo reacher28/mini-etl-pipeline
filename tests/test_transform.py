@@ -155,8 +155,11 @@ def test_transform_data():
             {"id": 11, "title": "Headphones", "category": None},
         ]
     )
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
     assert len(processed) == 5
+    assert valid_products["product_id"].tolist() == [5, 8, 9]
     assert len(invalid_orders) == 7
     assert len(invalid_products) == 4
     assert processed["revenue"].sum() == 22700
@@ -438,11 +441,17 @@ def test_transform_data_normalized_product_ids():
         }
     )
 
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
 
     assert processed["order_item_id"].tolist() == [1, 2]
     assert processed["product_id"].tolist() == [5, 7]
-    assert processed["product_name"].tolist() == ["Keyboard", "Mouse"]
+    assert valid_products["product_id"].tolist() == [5, 7]
+    assert valid_products["title"].tolist() == ["Keyboard", "Mouse"]
+    assert "product_name" not in processed.columns
+    assert "category" not in processed.columns
+    assert "product_version_id" not in processed.columns
     assert processed["revenue"].tolist() == [200, 600]
 
     assert invalid_orders.empty
@@ -519,7 +528,9 @@ def test_transform_decimal_prices():
         }
     )
 
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
 
     assert processed["revenue"].iloc[0] == Decimal("0.20")
     assert isinstance(processed["revenue"].iloc[0], Decimal)
@@ -631,7 +642,9 @@ def test_transform_data_unmatched_preserves_raw_values():
         }
     )
 
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
 
     assert processed.empty
     assert invalid_products.empty
@@ -648,3 +661,96 @@ def test_transform_data_unmatched_preserves_raw_values():
     assert raw_order["date"] == "2026-11-26"
 
     assert raw_order["validation_errors"] == ["unmatched_product_id"]
+
+
+def test_transform_returns_unused_valid_products_for_versioning():
+    orders = pd.DataFrame(
+        [
+            {
+                "order_item_id": 1,
+                "order_id": 10,
+                "product_id": 5,
+                "quantity": 2,
+                "unit_price": "10.00",
+                "date": "2026-11-26",
+            }
+        ]
+    )
+    products = pd.DataFrame(
+        [
+            {"id": 5, "title": "Keyboard", "category": "Electronics"},
+            {"id": 8, "title": "Mouse", "category": "Accessories"},
+        ]
+    )
+
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
+
+    assert processed.columns.tolist() == [
+        "order_item_id",
+        "order_id",
+        "product_id",
+        "quantity",
+        "unit_price",
+        "date",
+        "revenue",
+    ]
+    assert processed["revenue"].tolist() == [Decimal("20.00")]
+    assert valid_products["product_id"].tolist() == [5, 8]
+    assert valid_products["title"].tolist() == ["Keyboard", "Mouse"]
+    assert invalid_orders.empty
+    assert invalid_products.empty
+
+
+def test_transform_unmatched_preserves_raw_rows_with_duplicate_indexes():
+    orders = pd.DataFrame(
+        [
+            {
+                "order_item_id": "001",
+                "order_id": "10",
+                "product_id": "999",
+                "quantity": "2",
+                "unit_price": "1.25",
+                "date": "2026-11-26",
+            },
+            {
+                "order_item_id": "002",
+                "order_id": "11",
+                "product_id": "5",
+                "quantity": "3",
+                "unit_price": "2.50",
+                "date": "2026-11-26",
+            },
+        ],
+        index=[7, 7],
+    )
+    products = pd.DataFrame([{"id": 5, "title": "Keyboard", "category": "Electronics"}])
+
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
+
+    assert processed["order_item_id"].tolist() == [2]
+    assert valid_products["product_id"].tolist() == [5]
+    assert len(invalid_orders) == 1
+    assert invalid_orders["order_item_id"].iloc[0] == "001"
+    assert invalid_orders["validation_errors"].iloc[0] == ["unmatched_product_id"]
+    assert invalid_products.empty
+
+
+def test_validate_products_rejects_non_string_descriptions():
+    products = pd.DataFrame(
+        [
+            {"id": 5, "title": 123, "category": True},
+            {"id": 8, "title": " Mouse ", "category": " Electronics "},
+        ]
+    )
+
+    valid, invalid = validate_products(products)
+
+    assert valid["id"].tolist() == [8]
+    assert valid["title"].tolist() == ["Mouse"]
+    assert valid["category"].tolist() == ["Electronics"]
+    assert invalid["validation_errors"].iloc[0] == ["invalid_title", "invalid_category"]
+    assert invalid["title"].iloc[0] == 123

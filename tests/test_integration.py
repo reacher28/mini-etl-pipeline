@@ -49,7 +49,9 @@ def test_extract_transform_pipeline_success_with_large_ids(tmp_path, monkeypatch
     orders = extract_orders(csv_path)
     products = extract_products(API_URL)
 
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
 
     assert invalid_orders.empty
     assert invalid_products.empty
@@ -84,10 +86,10 @@ def test_extract_transform_pipeline_success_with_large_ids(tmp_path, monkeypatch
         date(2026, 11, 25),
     ]
 
-    assert processed["product_name"].tolist() == [
-        "Keyboard",
-        "Mouse",
-    ]
+    assert "product_name" not in processed.columns
+    assert "category" not in processed.columns
+    assert valid_products["product_id"].tolist() == [5, 8]
+    assert valid_products["title"].tolist() == ["Keyboard", "Mouse"]
 
 
 def test_extract_transform_pipeline_mixed_data(tmp_path, monkeypatch):
@@ -115,10 +117,13 @@ def test_extract_transform_pipeline_mixed_data(tmp_path, monkeypatch):
     orders = extract_orders(csv_path)
     products = extract_products(API_URL)
 
-    processed, invalid_orders, invalid_products = transform_data(orders, products)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
 
     assert processed["order_item_id"].tolist() == [501]
     assert processed["revenue"].tolist() == [Decimal("201.00")]
+    assert valid_products["product_id"].tolist() == [5]
 
     errors_by_item = invalid_orders.set_index("order_item_id")[
         "validation_errors"
@@ -145,3 +150,33 @@ def test_extract_transform_pipeline_mixed_data(tmp_path, monkeypatch):
     assert pd.isna(invalid_products["category"].iloc[0])
 
     assert len(processed) + len(invalid_orders) == len(orders)
+
+
+def test_extract_transform_large_api_product_id_not_rounded(tmp_path, monkeypatch):
+    huge_id = 9007199254740993
+    csv_path = tmp_path / "orders.csv"
+    csv_path.write_text(
+        "order_item_id,order_id,product_id,quantity,unit_price,date\n"
+        f"1,10,{huge_id},2,0.10,2026-11-26\n",
+        encoding="utf-8",
+    )
+    mock_products_api(
+        monkeypatch,
+        {
+            "products": [
+                {"id": huge_id, "title": "Keyboard", "category": "Electronics"},
+                {"id": None, "title": "Missing id", "category": "Electronics"},
+            ]
+        },
+    )
+
+    orders = extract_orders(csv_path)
+    products = extract_products(API_URL)
+    processed, valid_products, invalid_orders, invalid_products = transform_data(
+        orders, products
+    )
+
+    assert processed["product_id"].tolist() == [huge_id]
+    assert valid_products["product_id"].tolist() == [huge_id]
+    assert invalid_orders.empty
+    assert invalid_products["validation_errors"].iloc[0] == ["missing_id"]

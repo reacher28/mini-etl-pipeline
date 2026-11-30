@@ -49,6 +49,7 @@ def test_extract_products(monkeypatch):
     result = extract_products("https://example.test/products")
 
     expected = pd.DataFrame(products)
+    expected["id"] = expected["id"].astype(object)
     pd.testing.assert_frame_equal(result, expected)
 
 
@@ -77,7 +78,9 @@ def test_extract_products_retry(monkeypatch):
 
     result = extract_products("https://example.test/products")
 
-    pd.testing.assert_frame_equal(result, pd.DataFrame(products))
+    expected = pd.DataFrame(products)
+    expected["id"] = expected["id"].astype(object)
+    pd.testing.assert_frame_equal(result, expected)
     assert call_count == 3
 
 
@@ -205,3 +208,28 @@ def test_extract_products_missing_category(monkeypatch):
     assert result["id"].iloc[0] == 1
     assert result["title"].iloc[0] == "Keyboard"
     assert pd.isna(result["category"].iloc[0])
+
+
+def test_extract_products_preserves_bigint_with_missing_id(monkeypatch):
+    huge_id = 9007199254740993
+    payload = {
+        "products": [
+            {"id": huge_id, "title": "Large", "category": "Electronics"},
+            {"id": None, "title": "Missing", "category": "Electronics"},
+        ]
+    }
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return payload
+
+    monkeypatch.setattr(requests, "get", lambda api_url, timeout=10: FakeResponse())
+
+    result = extract_products("https://example.test/products")
+
+    assert result["id"].iloc[0] == huge_id
+    assert isinstance(result["id"].iloc[0], int)
+    assert pd.isna(result["id"].iloc[1])

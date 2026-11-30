@@ -63,6 +63,11 @@ def extract_products(api_url: str) -> pd.DataFrame:
         raise ValueError("Each item in 'products' must be an object")
 
     products_df = pd.DataFrame(products)
+    products_df["id"] = pd.Series(
+        [product.get("id", pd.NA) for product in products],
+        index=products_df.index,
+        dtype=object,
+    )
 
     for column in ("id", "title", "category"):
         if column not in products_df.columns:
