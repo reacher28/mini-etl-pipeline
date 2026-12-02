@@ -233,3 +233,32 @@ def test_extract_products_preserves_bigint_with_missing_id(monkeypatch):
     assert result["id"].iloc[0] == huge_id
     assert isinstance(result["id"].iloc[0], int)
     assert pd.isna(result["id"].iloc[1])
+
+
+def test_extract_products_return_raw(monkeypatch):
+    products = [
+        {"id": 5, "title": "Keyboard"},
+        {"id": 8, "title": "Mouse", "category": "Electronics"},
+    ]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"products": products}
+
+    def fake_get(api_url, timeout=10):
+        return FakeResponse()
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    products_df, raw_products = extract_products(
+        "https://example.test/products",
+        return_raw=True,
+    )
+
+    assert raw_products == products
+    assert "category" not in raw_products[0]
+    assert pd.isna(products_df.loc[0, "category"])
+    assert len(products_df) == 2

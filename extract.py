@@ -42,7 +42,11 @@ def extract_orders(filepath: str) -> pd.DataFrame:
 
 
 @retry(3)
-def extract_products(api_url: str) -> pd.DataFrame:
+def extract_products(
+    api_url: str,
+    *,
+    return_raw: bool = False,
+) -> pd.DataFrame | tuple[pd.DataFrame, list[dict]]:
     response = requests.get(api_url, timeout=10)
     response.raise_for_status()
 
@@ -63,6 +67,7 @@ def extract_products(api_url: str) -> pd.DataFrame:
         raise ValueError("Each item in 'products' must be an object")
 
     products_df = pd.DataFrame(products)
+
     products_df["id"] = pd.Series(
         [product.get("id", pd.NA) for product in products],
         index=products_df.index,
@@ -76,5 +81,8 @@ def extract_products(api_url: str) -> pd.DataFrame:
                 index=products_df.index,
                 dtype="object",
             )
+
+    if return_raw:
+        return products_df, products
 
     return products_df
