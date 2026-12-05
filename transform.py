@@ -6,22 +6,6 @@ from decimal import Decimal, InvalidOperation
 from datetime import date
 
 
-def merge_orders_products(orders: pd.DataFrame, products: pd.DataFrame) -> pd.DataFrame:
-    products_to_merge = products.loc[:, ["id", "title", "category"]]
-    products_to_merge = products_to_merge.rename(
-        columns={"id": "product_id", "title": "product_name"}
-    )
-    result = orders.merge(
-        products_to_merge,
-        on="product_id",
-        how="left",
-        validate="many_to_one",
-        indicator=True,
-    )
-    result["revenue"] = result["quantity"] * result["unit_price"]
-    return result
-
-
 def parse_unit_price(value: object) -> Decimal | None:
     if isinstance(value, (bool, np.bool_)):
         return None
@@ -202,9 +186,12 @@ def validate_products(
 
     original_ids = products["id"]
     ids = parse_bigint_column(original_ids)
-
-    titles = products["title"].str.strip()
-    categories = products["category"].str.strip()
+    titles = products["title"].map(
+        lambda value: value.strip() if isinstance(value, str) else None
+    )
+    categories = products["category"].map(
+        lambda value: value.strip() if isinstance(value, str) else None
+    )
 
     missing_id = original_ids.isna()
 
@@ -239,44 +226,34 @@ def validate_products(
 
 def transform_data(
     orders: pd.DataFrame, products: pd.DataFrame
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    valid_orders, invalid_orders = validate_orders(orders)
-    valid_products, invalid_products = validate_products(products)
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    raw_orders = orders.reset_index(drop=True)
+    raw_products = products.reset_index(drop=True)
 
-    orders_and_products = merge_orders_products(valid_orders, valid_products)
+    valid_orders, invalid_orders = validate_orders(raw_orders)
+    valid_products, invalid_products = validate_products(raw_products)
 
-    processed_orders = orders_and_products[
-        orders_and_products["_merge"] == "both"
-    ].copy()
-
-    processed_orders = processed_orders.drop(columns="_merge")
-
-    unmatched_valid_orders = orders_and_products.loc[
-        orders_and_products["_merge"] == "left_only"
+    matched = valid_orders["product_id"].isin(valid_products["id"])
+    order_columns = [
+        "order_item_id",
+        "order_id",
+        "product_id",
+        "quantity",
+        "unit_price",
+        "date",
     ]
+    processed_orders = valid_orders.loc[matched, order_columns].copy()
+    processed_orders["revenue"] = (
+        processed_orders["quantity"] * processed_orders["unit_price"]
+    )
 
-    raw_order_item_ids = parse_bigint_column(orders["order_item_id"])
-
-    source_positions = {
-        int(order_item_id): position
-        for position, order_item_id in enumerate(raw_order_item_ids)
-        if pd.notna(order_item_id)
-    }
-
-    unmatched_positions = [
-        source_positions[int(order_item_id)]
-        for order_item_id in unmatched_valid_orders["order_item_id"]
-    ]
-
-    unmatched_orders = orders.iloc[unmatched_positions].copy()
-
+    unmatched_orders = raw_orders.loc[valid_orders.index[~matched]].copy()
     unmatched_orders["validation_errors"] = [
         ["unmatched_product_id"] for _ in range(len(unmatched_orders))
     ]
+    invalid_orders = pd.concat([invalid_orders, unmatched_orders], ignore_index=True)
 
-    invalid_orders = pd.concat(
-        [invalid_orders, unmatched_orders],
-        ignore_index=True,
+    valid_products = valid_products.loc[:, ["id", "title", "category"]].rename(
+        columns={"id": "product_id"}
     )
-
-    return processed_orders, invalid_orders, invalid_products
+    return processed_orders, valid_products, invalid_orders, invalid_products
