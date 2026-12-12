@@ -1,5 +1,6 @@
 import argparse
 import os
+from logging_config import LOG_LEVELS, configure_logging
 
 from dotenv import load_dotenv
 
@@ -66,6 +67,21 @@ def parse_args(
         help="Allow an empty products catalog",
     )
 
+    parser.add_argument(
+        "--log-level",
+        type=str.upper,
+        choices=LOG_LEVELS,
+        default=None,
+        help="Application logging level",
+    )
+
+    parser.add_argument(
+        "--log-file",
+        type=str,
+        default=None,
+        help="Optional path to log file",
+    )
+
     args = parser.parse_args(argv)
 
     if args.snapshot_is_complete is None:
@@ -77,12 +93,32 @@ def parse_args(
     if args.allow_empty_catalog is None:
         args.allow_empty_catalog = get_env_bool("ALLOW_EMPTY_CATALOG", False)
 
+    if args.log_level is None:
+        args.log_level = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+
+    if args.log_level not in LOG_LEVELS:
+        parser.error(
+            f"Invalid logging level: {args.log_level!r}. "
+            f"Expected one of: {', '.join(LOG_LEVELS)}"
+        )
+
+    if args.log_file is None:
+        args.log_file = os.getenv("LOG_FILE")
+
+    if args.log_file is not None:
+        args.log_file = args.log_file.strip() or None
+
     return args
 
 
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     args = parse_args(argv)
+
+    configure_logging(
+        level=args.log_level,
+        log_file=args.log_file,
+    )
 
     run_etl(
         orders_path=args.orders_path,

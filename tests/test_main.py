@@ -11,6 +11,8 @@ ETL_ENV_VARS = (
     "SNAPSHOT_IS_COMPLETE",
     "ALLOW_EMPTY_SNAPSHOT",
     "ALLOW_EMPTY_CATALOG",
+    "LOG_LEVEL",
+    "LOG_FILE",
 )
 
 
@@ -18,6 +20,15 @@ ETL_ENV_VARS = (
 def clear_etl_env(monkeypatch):
     for name in ETL_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def mock_configure_logging(monkeypatch):
+    mock = Mock()
+
+    monkeypatch.setattr(main, "configure_logging", mock)
+
+    return mock
 
 
 @pytest.mark.parametrize(
@@ -64,6 +75,8 @@ def test_parse_args_defaults():
     assert args.snapshot_is_complete is True
     assert args.allow_empty_snapshot is False
     assert args.allow_empty_catalog is False
+    assert args.log_level == "INFO"
+    assert args.log_file is None
 
 
 def test_parse_args_environment(monkeypatch):
@@ -154,6 +167,96 @@ def test_parse_args_unknown_argument():
     assert exc_info.value.code == 2
 
 
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("debug", "DEBUG"),
+        ("INFO", "INFO"),
+        ("Warning", "WARNING"),
+        ("ERROR", "ERROR"),
+        ("critical", "CRITICAL"),
+    ],
+)
+def test_parse_args_log_level_cli(value, expected):
+    args = parse_args(["--log-level", value])
+
+    assert args.log_level == expected
+
+
+def test_parse_args_log_level_environment(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", " debug ")
+
+    args = parse_args([])
+
+    assert args.log_level == "DEBUG"
+
+
+def test_parse_args_log_level_cli_overrides_environment(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "ERROR")
+
+    args = parse_args(["--log-level", "DEBUG"])
+
+    assert args.log_level == "DEBUG"
+
+
+def test_parse_args_invalid_log_level_cli():
+    with pytest.raises(SystemExit) as exc_info:
+        parse_args(["--log-level", "INVALID"])
+
+    assert exc_info.value.code == 2
+
+
+def test_parse_args_invalid_log_level_environment(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "INVALID")
+
+    with pytest.raises(SystemExit) as exc_info:
+        parse_args([])
+
+    assert exc_info.value.code == 2
+
+
+def test_parse_args_cli_overrides_invalid_log_level(monkeypatch):
+    monkeypatch.setenv("LOG_LEVEL", "INVALID")
+
+    args = parse_args(["--log-level", "INFO"])
+
+    assert args.log_level == "INFO"
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("logs/etl.log", "logs/etl.log"),
+        ("  logs/etl.log  ", "logs/etl.log"),
+        ("", None),
+        ("   ", None),
+    ],
+)
+def test_parse_args_log_file_environment(monkeypatch, value, expected):
+    monkeypatch.setenv("LOG_FILE", value)
+
+    args = parse_args([])
+
+    assert args.log_file == expected
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("logs/cli.log", "logs/cli.log"),
+        ("  logs/cli.log  ", "logs/cli.log"),
+        ("", None),
+        ("   ", None),
+    ],
+)
+def test_parse_args_log_file_cli(monkeypatch, value, expected):
+    monkeypatch.setenv("LOG_FILE", "logs/env.log")
+
+    args = parse_args(["--log-file", value])
+
+    assert args.log_file == expected
+
+
 def test_main_calls_run_etl(monkeypatch):
     mock_load_dotenv = Mock()
     mock_run_etl = Mock()
@@ -211,7 +314,9 @@ def test_main_loads_environment_before_parsing(monkeypatch):
         (["--unknown-argument"], 2),
     ],
 )
-def test_main_does_not_run_etl_on_cli_exit(monkeypatch, argv, exit_code):
+def test_main_does_not_run_etl_on_cli_exit(
+    monkeypatch, argv, exit_code, mock_configure_logging
+):
     mock_run_etl = Mock()
 
     monkeypatch.setattr(main, "load_dotenv", Mock())
@@ -221,4 +326,38 @@ def test_main_does_not_run_etl_on_cli_exit(monkeypatch, argv, exit_code):
         main.main(argv)
 
     assert exc_info.value.code == exit_code
+
+    mock_configure_logging.assert_not_called()
     mock_run_etl.assert_not_called()
+
+
+def test_main_configures_logging_before_etl(monkeypatch, mock_configure_logging):
+    mock_run_etl = Mock()
+    mock_manager = Mock()
+
+    mock_manager.attach_mock(mock_configure_logging, "configure_logging")
+    mock_manager.attach_mock(mock_run_etl, "run_etl")
+
+    monkeypatch.setattr(main, "load_dotenv", Mock())
+    monkeypatch.setattr(main, "run_etl", mock_run_etl)
+
+    main.main(
+        [
+            "--log-level",
+            "DEBUG",
+            "--log-file",
+            "logs/test.log",
+        ]
+    )
+
+    mock_configure_logging.assert_called_once_with(
+        level="DEBUG",
+        log_file="logs/test.log",
+    )
+
+    mock_run_etl.assert_called_once()
+
+    assert [call[0] for call in mock_manager.mock_calls] == [
+        "configure_logging",
+        "run_etl",
+    ]
