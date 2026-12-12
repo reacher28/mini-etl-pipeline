@@ -1,0 +1,97 @@
+import argparse
+import os
+
+from dotenv import load_dotenv
+
+from etl_pipeline import run_etl
+
+
+def get_env_bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+
+    if value is None:
+        return default
+
+    normalized = value.strip().lower()
+
+    if normalized in {"true", "1", "yes"}:
+        return True
+
+    if normalized in {"false", "0", "no"}:
+        return False
+
+    raise ValueError(f"Invalid boolean value for {name}: {value!r}")
+
+
+def parse_args(
+    argv: list[str] | None = None,
+) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Mini ETL Pipeline")
+
+    parser.add_argument(
+        "--orders-path",
+        type=str,
+        default=os.getenv("ORDERS_PATH", "data/orders.csv"),
+        help="Path to orders CSV file",
+    )
+
+    parser.add_argument(
+        "--api-url",
+        type=str,
+        default=os.getenv(
+            "API_URL",
+            "https://dummyjson.com/products?limit=0",
+        ),
+        help="Products API URL",
+    )
+
+    parser.add_argument(
+        "--snapshot-is-complete",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Treat the orders CSV as a complete snapshot",
+    )
+
+    parser.add_argument(
+        "--allow-empty-snapshot",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Allow an empty orders snapshot",
+    )
+
+    parser.add_argument(
+        "--allow-empty-catalog",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Allow an empty products catalog",
+    )
+
+    args = parser.parse_args(argv)
+
+    if args.snapshot_is_complete is None:
+        args.snapshot_is_complete = get_env_bool("SNAPSHOT_IS_COMPLETE", True)
+
+    if args.allow_empty_snapshot is None:
+        args.allow_empty_snapshot = get_env_bool("ALLOW_EMPTY_SNAPSHOT", False)
+
+    if args.allow_empty_catalog is None:
+        args.allow_empty_catalog = get_env_bool("ALLOW_EMPTY_CATALOG", False)
+
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    load_dotenv()
+    args = parse_args(argv)
+
+    run_etl(
+        orders_path=args.orders_path,
+        api_url=args.api_url,
+        snapshot_is_complete=args.snapshot_is_complete,
+        allow_empty_snapshot=args.allow_empty_snapshot,
+        allow_empty_catalog=args.allow_empty_catalog,
+    )
+
+
+if __name__ == "__main__":
+    main()
