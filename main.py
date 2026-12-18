@@ -1,10 +1,12 @@
 import argparse
 import os
 from logging_config import LOG_LEVELS, configure_logging
-
+import logging
 from dotenv import load_dotenv
 
 from etl_pipeline import run_etl
+
+logger = logging.getLogger("mini_etl.main")
 
 
 def get_env_bool(name: str, default: bool) -> bool:
@@ -120,6 +122,16 @@ def main(argv: list[str] | None = None) -> None:
         log_file=args.log_file,
     )
 
+    logger.info("ETL run started")
+
+    logger.debug(
+        "Snapshot configuration: complete=%s, "
+        "allow_empty_snapshot=%s, allow_empty_catalog=%s",
+        args.snapshot_is_complete,
+        args.allow_empty_snapshot,
+        args.allow_empty_catalog,
+    )
+
     run_etl(
         orders_path=args.orders_path,
         api_url=args.api_url,
@@ -127,6 +139,8 @@ def main(argv: list[str] | None = None) -> None:
         allow_empty_snapshot=args.allow_empty_snapshot,
         allow_empty_catalog=args.allow_empty_catalog,
     )
+
+    logger.info("ETL run completed successfully")
 
 
 if __name__ == "__main__":

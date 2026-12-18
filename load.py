@@ -8,11 +8,13 @@ from decimal import Decimal
 import numpy as np
 from psycopg.types.json import Jsonb
 import psycopg
+import logging
 from dotenv import load_dotenv
 import pandas as pd
 from transform import parse_bigint
 
 load_dotenv()
+logger = logging.getLogger("mini_etl.load")
 
 
 def get_connection() -> psycopg.Connection:
@@ -539,6 +541,7 @@ def remove_missing_orders(
     allow_empty_snapshot: bool = False,
 ) -> None:
     if not snapshot_is_complete:
+        logger.debug("Missing orders removal skipped: partial snapshot")
         return
 
     if "order_item_id" not in source_orders.columns:
@@ -555,14 +558,18 @@ def remove_missing_orders(
         order_item_id = parse_bigint(value)
 
         if order_item_id is None or order_item_id <= 0:
+            logger.warning("Missing orders removal skipped: invalid order_item_id")
             return
 
         if order_item_id in source_ids:
+            logger.warning("Missing orders removal skipped: duplicate order_item_id")
             return
 
         source_ids.add(order_item_id)
 
     ids = sorted(source_ids)
+
+    logger.debug("Removing orders missing from the complete snapshot")
 
     cur.execute(
         """
@@ -602,11 +609,20 @@ def load_data(
 
     with get_connection() as conn:
         with conn.cursor() as cur:
+            logger.debug("Database connection established")
+
             orders_changed = is_source_changed(
                 cur, "orders_csv", orders_source_name, orders_checksum
             )
+
             products_changed = is_source_changed(
                 cur, "products_api", products_source_name, products_checksum
+            )
+
+            logger.info(
+                "Source changes: orders=%s, products=%s",
+                orders_changed,
+                products_changed,
             )
 
             result = {
@@ -616,15 +632,29 @@ def load_data(
             }
 
             if not result["orders_revalidated"]:
+                logger.info("Sources unchanged. Loading skipped")
                 return result
 
             if products_changed:
+                logger.info("Synchronizing product catalog")
+
                 products_batch_id = register_batch(
                     cur,
                     "products_api",
                     products_source_name,
                     products_checksum,
                 )
+
+                logger.debug(
+                    "Products batch registered: id=%s",
+                    products_batch_id,
+                )
+
+                if not invalid_products.empty:
+                    logger.warning(
+                        "Missing product versions will not be closed: "
+                        "catalog contains invalid rows"
+                    )
 
                 version_ids = load_product_versions(
                     cur,
@@ -633,7 +663,10 @@ def load_data(
                 )
 
                 load_invalid_products(cur, invalid_products, products_batch_id)
+
             else:
+                logger.debug("Using existing product versions")
+
                 cur.execute("""
                     SELECT product_id, version_id
                     FROM product_versions
@@ -645,11 +678,18 @@ def load_data(
                     for product_id, version_id in cur.fetchall()
                 }
 
+            logger.info("Synchronizing orders")
+
             orders_batch_id = register_batch(
                 cur,
                 "orders_csv",
                 orders_source_name,
                 orders_checksum,
+            )
+
+            logger.debug(
+                "Orders batch registered: id=%s",
+                orders_batch_id,
             )
 
             load_processed_orders(cur, processed_orders, version_ids)
@@ -670,4 +710,6 @@ def load_data(
                 allow_empty_snapshot=allow_empty_snapshot,
             )
 
-            return result
+    logger.info("Transaction committed")
+
+    return result

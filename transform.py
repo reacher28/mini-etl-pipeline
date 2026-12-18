@@ -4,6 +4,9 @@ import re
 from numbers import Integral
 from decimal import Decimal, InvalidOperation
 from datetime import date
+import logging
+
+logger = logging.getLogger("mini_etl.transform")
 
 
 def parse_unit_price(value: object) -> Decimal | None:
@@ -234,6 +237,7 @@ def transform_data(
     valid_products, invalid_products = validate_products(raw_products)
 
     matched = valid_orders["product_id"].isin(valid_products["id"])
+
     order_columns = [
         "order_item_id",
         "order_id",
@@ -242,18 +246,55 @@ def transform_data(
         "unit_price",
         "date",
     ]
+
     processed_orders = valid_orders.loc[matched, order_columns].copy()
+
     processed_orders["revenue"] = (
         processed_orders["quantity"] * processed_orders["unit_price"]
     )
 
     unmatched_orders = raw_orders.loc[valid_orders.index[~matched]].copy()
+
     unmatched_orders["validation_errors"] = [
         ["unmatched_product_id"] for _ in range(len(unmatched_orders))
     ]
-    invalid_orders = pd.concat([invalid_orders, unmatched_orders], ignore_index=True)
+
+    invalid_orders = pd.concat(
+        [invalid_orders, unmatched_orders],
+        ignore_index=True,
+    )
 
     valid_products = valid_products.loc[:, ["id", "title", "category"]].rename(
         columns={"id": "product_id"}
     )
-    return processed_orders, valid_products, invalid_orders, invalid_products
+
+    logger.info(
+        "Orders transformation completed: valid=%d, invalid=%d",
+        len(processed_orders),
+        len(invalid_orders),
+    )
+
+    logger.info(
+        "Products transformation completed: valid=%d, invalid=%d",
+        len(valid_products),
+        len(invalid_products),
+    )
+
+    if not invalid_orders.empty or not invalid_products.empty:
+        logger.warning(
+            "Data validation issues detected: orders=%d, products=%d",
+            len(invalid_orders),
+            len(invalid_products),
+        )
+
+    logger.debug(
+        "Orders with unmatched products: %d",
+        len(unmatched_orders),
+    )
+
+    return (
+        processed_orders,
+        valid_products,
+        invalid_orders,
+        invalid_products,
+    )
