@@ -350,16 +350,30 @@ def test_main_logs_run_result(monkeypatch, caplog, etl_fails):
 
     monkeypatch.setattr(main, "run_etl", mock_run_etl)
 
+    exit_code = main.main([])
+
     if etl_fails:
-        with pytest.raises(RuntimeError, match="ETL failed"):
-            main.main([])
+        assert exit_code == 1
 
         assert "ETL run completed successfully" not in caplog.messages
 
+        error_records = [
+            record
+            for record in caplog.records
+            if record.name == "mini_etl.main" and record.levelno == logging.ERROR
+        ]
+
+        assert len(error_records) == 1
+        assert error_records[0].getMessage() == "ETL run failed"
+        assert error_records[0].exc_info is not None
+        assert error_records[0].exc_info[0] is RuntimeError
+
     else:
-        main.main([])
+        assert exit_code == 0
 
         assert "ETL run completed successfully" in caplog.messages
+
+        assert "ETL run failed" not in caplog.messages
 
     assert "ETL run started" in caplog.messages
 

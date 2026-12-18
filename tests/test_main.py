@@ -361,3 +361,66 @@ def test_main_configures_logging_before_etl(monkeypatch, mock_configure_logging)
         "configure_logging",
         "run_etl",
     ]
+
+
+def test_main_invalid_configuration(monkeypatch, capsys, mock_configure_logging):
+    monkeypatch.setattr(main, "load_dotenv", Mock())
+
+    monkeypatch.setenv("ALLOW_EMPTY_CATALOG", "invalid")
+
+    mock_run_etl = Mock()
+
+    monkeypatch.setattr(main, "run_etl", mock_run_etl)
+
+    exit_code = main.main([])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 2
+    assert "Configuration error" in captured.err
+    assert "ALLOW_EMPTY_CATALOG" in captured.err
+
+    mock_configure_logging.assert_not_called()
+    mock_run_etl.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "function_name, expected_message",
+    [
+        (
+            "load_dotenv",
+            "Application initialization failed",
+        ),
+        (
+            "configure_logging",
+            "Logging initialization failed",
+        ),
+    ],
+)
+def test_main_initialization_error(
+    monkeypatch,
+    capsys,
+    function_name,
+    expected_message,
+):
+    monkeypatch.setattr(main, "load_dotenv", Mock())
+
+    monkeypatch.setattr(
+        main,
+        function_name,
+        Mock(side_effect=OSError("Initialization error")),
+    )
+
+    mock_run_etl = Mock()
+
+    monkeypatch.setattr(main, "run_etl", mock_run_etl)
+
+    exit_code = main.main([])
+
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert expected_message in captured.err
+    assert "OSError" in captured.err
+
+    mock_run_etl.assert_not_called()

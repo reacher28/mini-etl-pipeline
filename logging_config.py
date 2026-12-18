@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+import traceback
 
 LOGGER_NAME = "mini_etl"
 
@@ -16,6 +17,23 @@ LOG_FORMAT = "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
+class SafeExceptionFormatter(logging.Formatter):
+
+    def formatException(self, exc_info):
+        exc_type, _, tb = exc_info
+
+        lines = ["Traceback (most recent call last):"]
+
+        for frame in traceback.extract_tb(tb):
+            lines.append(
+                f'  File "{frame.filename}", ' f"line {frame.lineno}, in {frame.name}"
+            )
+
+        lines.append(f"{exc_type.__name__}: exception message omitted")
+
+        return "\n".join(lines)
+
+
 def configure_logging(
     level: str = "INFO",
     log_file: str | Path | None = None,
@@ -24,7 +42,7 @@ def configure_logging(
     logger.setLevel(level)
     logger.propagate = False
 
-    formatter = logging.Formatter(
+    formatter = SafeExceptionFormatter(
         fmt=LOG_FORMAT,
         datefmt=DATE_FORMAT,
     )

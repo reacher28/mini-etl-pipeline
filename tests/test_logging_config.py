@@ -198,3 +198,26 @@ def test_configure_logging_invalid_level(app_logger):
 def test_configure_logging_directory_as_file(app_logger, tmp_path):
     with pytest.raises(OSError):
         configure_logging(log_file=tmp_path)
+
+
+def test_logging_exception_hides_sensitive_message(app_logger, tmp_path, capsys):
+    log_file = tmp_path / "etl.log"
+
+    configure_logging(log_file=log_file)
+
+    sensitive_value = "secret_test_password"
+
+    try:
+        raise RuntimeError(sensitive_value)
+    except RuntimeError:
+        app_logger.exception("ETL run failed")
+
+    captured = capsys.readouterr()
+
+    file_content = log_file.read_text(encoding="utf-8")
+
+    for output in (captured.err, file_content):
+        assert "ETL run failed" in output
+        assert "Traceback (most recent call last):" in output
+        assert "RuntimeError" in output
+        assert sensitive_value not in output
