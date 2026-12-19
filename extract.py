@@ -1,7 +1,10 @@
+import logging
 from functools import wraps
 
 import pandas as pd
 import requests
+
+logger = logging.getLogger("mini_etl.extract")
 
 
 def retry(n):
@@ -17,10 +20,17 @@ def retry(n):
                 except (
                     requests.exceptions.ConnectionError,
                     requests.exceptions.Timeout,
-                ):
+                ) as exc:
                     if i == n - 1:
                         raise
-                    print("Перезапуск функции")
+
+                    logger.warning(
+                        "%s failed (%s). Retrying: attempt %d/%d",
+                        func.__name__,
+                        type(exc).__name__,
+                        i + 2,
+                        n,
+                    )
                 else:
                     return result
 
@@ -30,7 +40,9 @@ def retry(n):
 
 
 def extract_orders(filepath: str) -> pd.DataFrame:
-    return pd.read_csv(
+    logger.debug("Reading orders CSV")
+
+    orders = pd.read_csv(
         filepath,
         dtype={
             "order_item_id": "string",
@@ -40,6 +52,10 @@ def extract_orders(filepath: str) -> pd.DataFrame:
         },
     )
 
+    logger.info("Extracted %d order rows", len(orders))
+
+    return orders
+
 
 @retry(3)
 def extract_products(
@@ -47,6 +63,8 @@ def extract_products(
     *,
     return_raw: bool = False,
 ) -> pd.DataFrame | tuple[pd.DataFrame, list[dict]]:
+    logger.debug("Requesting products from API")
+
     response = requests.get(api_url, timeout=10)
     response.raise_for_status()
 
@@ -81,6 +99,8 @@ def extract_products(
                 index=products_df.index,
                 dtype="object",
             )
+
+    logger.info("Extracted %d product rows", len(products_df))
 
     if return_raw:
         return products_df, products

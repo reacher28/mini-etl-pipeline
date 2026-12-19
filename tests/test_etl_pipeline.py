@@ -2,6 +2,8 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
+import json
+from uuid import UUID
 
 import etl_pipeline as pipeline
 
@@ -133,3 +135,115 @@ def test_run_etl_transform_error_does_not_write(monkeypatch, csv_file, fake_api)
         pipeline.run_etl(csv_file, "https://example.test/products")
 
     load_mock.assert_not_called()
+
+
+@pytest.mark.parametrize("sources_changed", [True, False])
+def test_run_etl_execution_statistics(
+    monkeypatch,
+    csv_file,
+    fake_api,
+    sources_changed,
+):
+    extract_mock, _ = fake_api
+
+    with csv_file.open("a", encoding="utf-8") as file:
+        file.write("502,101,999,1,10.00,2026-12-05\n")
+
+    raw_products = [
+        {
+            "id": 5,
+            "title": "Keyboard",
+            "category": "Electronics",
+        },
+        {
+            "id": 6,
+            "title": "",
+            "category": "Electronics",
+        },
+    ]
+
+    extract_mock.return_value = (
+        pd.DataFrame(raw_products),
+        raw_products,
+    )
+
+    load_result = {
+        "orders_changed": sources_changed,
+        "products_changed": sources_changed,
+        "orders_revalidated": sources_changed,
+    }
+
+    mock_loader = Mock(return_value=load_result)
+
+    monkeypatch.setattr(pipeline, "load_data", mock_loader)
+
+    monkeypatch.setattr(
+        pipeline,
+        "perf_counter",
+        Mock(
+            side_effect=[
+                100.0,
+                101.5,
+                102.0,
+                105.0,
+            ]
+        ),
+    )
+
+    result = pipeline.run_etl(
+        csv_file,
+        "https://example.test/products",
+    )
+
+    assert UUID(result["run_id"]).version == 4
+
+    assert result["extract_seconds"] == pytest.approx(1.5)
+    assert result["transform_seconds"] == pytest.approx(0.5)
+    assert result["load_seconds"] == pytest.approx(3.0)
+    assert result["total_seconds"] == pytest.approx(5.0)
+
+    assert result["extracted_order_rows"] == 2
+    assert result["valid_order_rows"] == 1
+    assert result["invalid_order_rows"] == 1
+
+    assert result["extracted_product_rows"] == 2
+    assert result["valid_product_rows"] == 1
+    assert result["invalid_product_rows"] == 1
+
+    assert result["orders_changed"] is sources_changed
+    assert result["products_changed"] is sources_changed
+    assert result["orders_revalidated"] is sources_changed
+
+    assert json.loads(json.dumps(result)) == result
+
+    mock_loader.assert_called_once()
+
+
+def test_run_etl_generates_unique_run_ids(
+    monkeypatch,
+    csv_file,
+    fake_api,
+):
+    monkeypatch.setattr(
+        pipeline,
+        "load_data",
+        Mock(
+            return_value={
+                "orders_changed": False,
+                "products_changed": False,
+                "orders_revalidated": False,
+            }
+        ),
+    )
+
+    first = pipeline.run_etl(
+        csv_file,
+        "https://example.test/products",
+    )
+
+    second = pipeline.run_etl(
+        csv_file,
+        "https://example.test/products",
+    )
+
+    assert first["run_id"] != second["run_id"]
