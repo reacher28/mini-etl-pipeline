@@ -183,6 +183,10 @@ def test_pipeline_logs_stages(monkeypatch, caplog, csv_file, fake_response):
         "Data validation issues detected: orders=1, products=0",
     ) in caplog.record_tuples
 
+    assert any(message.startswith("ETL run ID: ") for message in caplog.messages)
+
+    assert any(message.startswith("ETL run summary: ") for message in caplog.messages)
+
 
 def test_pipeline_does_not_log_success_on_extract_error(monkeypatch, caplog, csv_file):
     monkeypatch.setattr(
@@ -208,6 +212,17 @@ def test_pipeline_does_not_log_success_on_extract_error(monkeypatch, caplog, csv
     assert "Load stage started" not in caplog.messages
 
     mock_loader.assert_not_called()
+
+    assert any(
+        record.name == "mini_etl.stats"
+        and record.levelno == logging.ERROR
+        and record.getMessage().startswith("ETL run aborted: ")
+        for record in caplog.records
+    )
+
+    assert not any(
+        message.startswith("ETL run summary: ") for message in caplog.messages
+    )
 
 
 # Load

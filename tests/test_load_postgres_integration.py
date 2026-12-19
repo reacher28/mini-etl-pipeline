@@ -383,6 +383,18 @@ def test_full_extract_transform_load_with_real_file(pg_db, tmp_path, monkeypatch
 
     assert first["orders_revalidated"] is True
     assert second["orders_revalidated"] is False
+    assert first["run_id"] != second["run_id"]
+    for result in (first, second):
+        assert result["extracted_order_rows"] == 1
+        assert result["valid_order_rows"] == 1
+        assert result["invalid_order_rows"] == 0
+
+        assert result["extracted_product_rows"] == 1
+        assert result["valid_product_rows"] == 1
+        assert result["invalid_product_rows"] == 0
+
+        assert result["total_seconds"] >= 0
+
     assert read_one(pg_db, "SELECT COUNT(*) FROM etl_batches") == (2,)
     assert read_one(
         pg_db,
